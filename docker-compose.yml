@@ -1,0 +1,72 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: events
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d events"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - redisdata:/data
+
+  currency:
+    build: ./services/currency
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz')"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/events
+      REDIS_URL: redis://redis:6379/0
+      CURRENCY_API_URL: http://currency:8080/rates
+      LOG_LEVEL: INFO
+    ports:
+      - "8000:8000"
+
+  worker:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      currency:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/events
+      REDIS_URL: redis://redis:6379/0
+      CURRENCY_API_URL: http://currency:8080/rates
+      CONSUMER_NAME: worker-1
+      METRICS_PORT: "9100"
+      LOG_LEVEL: INFO
+    command: ["python", "-m", "app.consumer"]
+    ports:
+      - "9100:9100"
+
+volumes:
+  pgdata:
+  redisdata:
